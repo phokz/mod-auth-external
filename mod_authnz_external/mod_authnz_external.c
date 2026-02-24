@@ -81,6 +81,7 @@ typedef struct
 	char *context;					/* Context string from AuthExternalContext */
 	int  groupsatonce;				/* Check all groups in one call? */
 	int  providecache;				/* Provide auth data to mod_authn_socache? */
+	int  authn_no_user_code;			/* External code to use for no user (HTTP 401) */
 	int  authncheck;				/* Check for previous authentication? */
 
 } authnz_external_dir_config_rec;
@@ -120,6 +121,7 @@ static void *create_authnz_external_dir_config(apr_pool_t *p, char *d)
 	dir->context = NULL;		/* no default */
 	dir->groupsatonce = 1;		/* default to on */
 	dir->providecache = 0;		/* default to off */
+	dir->authn_no_user_code = 0;	/* default to 0 to ignore */
 	dir->authncheck = 1;		/* default to on */
 	return dir;
 }
@@ -320,6 +322,13 @@ static const command_rec authnz_external_cmds[] =
 	(void *)APR_OFFSETOF(authnz_external_dir_config_rec, groupsatonce),
 	OR_AUTHCFG,
 	"Old version of 'GroupExternalManyAtOnce'"),
+
+	AP_INIT_TAKE1("AuthnUserNotFoundCode",
+	ap_set_int_slot,
+	(void *)APR_OFFSETOF(authnz_external_dir_config_rec, authn_no_user_code),
+	OR_AUTHCFG,
+	"Set to a return code that the authenticator uses to indicate that the "
+		"user is not found (respond with HTTP 401). Set to 0 to ignore."),
 
 	AP_INIT_FLAG("GroupExternalAuthNCheck",
 	ap_set_flag_slot,
@@ -763,7 +772,7 @@ void mock_turtle_cache(request_rec *r, const char *plainpw)
 
 
 /* Password checker for basic authentication - given a login/password,
- * check if it is valid.  Returns one of AUTH_DENIED, AUTH_GRANTED, 
+ * check if it is valid.  Returns one of AUTH_DENIED, AUTH_GRANTED,
  * AUTH_USER_NOT_FOUND, or AUTH_GENERAL_ERROR. */
 
 static authn_status authn_external_check_password(request_rec *r,
@@ -787,7 +796,7 @@ static authn_status authn_external_check_password(request_rec *r,
 		return AUTH_GENERAL_ERROR;
 	}
 
-    int all_not_found = 1;
+	int all_not_found = 1;
 
 	for (i = 0; i < dir->auth_name->nelts; i++)
 	{
@@ -815,15 +824,14 @@ static authn_status authn_external_check_password(request_rec *r,
 			return AUTH_GRANTED;
 		}
 
-    /* code 1 is 
-     * STATUS_UNKNOWN
-     * Nonexistant login or (for some configurations) incorrect password
-     * Handle this differently so that unknown users can be passed to the next
-     * Apache AuthBasicProvider */
-    if (code != 1)
-    {
-        all_not_found = 0;
-    }
+		/* Nonexistant login or (for some configurations) incorrect password
+		 * Handle this differently so that unknown users can be passed to the next
+		 * Apache AuthBasicProvider
+		 * Note that a configuration of 0, this will always be true and thus ignored */
+		if (code != dir->authn_no_user_code)
+		{
+			all_not_found = 0;
+		}
 
 		/* Log a failed authentication */
 		errno = 0;
@@ -832,9 +840,9 @@ static authn_status authn_external_check_password(request_rec *r,
 			extname, extpath, code, r->user);
 	}
 
-    if (all_not_found) {
-        return AUTH_USER_NOT_FOUND;
-    }
+	if (all_not_found) {
+		return AUTH_USER_NOT_FOUND;
+	}
 
 	/* If no authenticators succeed, refuse authentication */
 	return AUTH_DENIED;

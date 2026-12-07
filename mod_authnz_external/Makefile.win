@@ -1,4 +1,4 @@
-#NMAKE format makefile for Visual Studio on Windows - test edit
+#NMAKE format makefile for Visual Studio on Windows
 
 all: build
 

@@ -16,7 +16,9 @@ jobs:
     
     - name: install apache and libbsd (ubuntu)
       if: runner.os == 'Linux'
-      run: sudo apt-get install apache2 apache2-dev libbsd-dev
+      run: |
+        sudo apt update
+        sudo apt-get install apache2 apache2-dev libbsd-dev
     
     - name: install apache and libbsd (macos)
       if: runner.os == 'macOS'

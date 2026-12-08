@@ -384,7 +384,7 @@ static int exec_external(const char *extpath, const char *extmethod,
 	apr_pool_t *p = r->pool;
 	int isdaemon, usecheck = 0, usepipeout = 0, usepipein = 0;
 	apr_procattr_t *procattr;
-	apr_proc_t proc;
+	apr_proc_t *proc;
 	apr_status_t rc = APR_SUCCESS;
 	apr_array_header_t *child_env = apr_array_make(p, 16, sizeof(char *));
 	char *child_arg[MAX_ARG + 2];
@@ -507,8 +507,11 @@ static int exec_external(const char *extpath, const char *extmethod,
 	sigchld = apr_signal(SIGCHLD, SIG_DFL);
 #endif
 
-	/* Start the child process */
-	rc = apr_proc_create(&proc, child_arg[0],
+	/* Start the child process.  proc comes from the request pool, not the
+	 * stack, because apr_pool_note_subprocess() below keeps a pointer to it
+	 * that the pool cleanup still uses after this function has returned. */
+	proc = apr_pcalloc(p, sizeof(*proc));
+	rc = apr_proc_create(proc, child_arg[0],
 		(const char * const *)child_arg,
 		(const char * const *)child_env->elts, procattr, p);
 	if (rc != APR_SUCCESS)
@@ -521,12 +524,12 @@ static int exec_external(const char *extpath, const char *extmethod,
 
 	if (isdaemon) return 0;
 
-	apr_pool_note_subprocess(p, &proc, APR_KILL_AFTER_TIMEOUT);
+	apr_pool_note_subprocess(p, proc, APR_KILL_AFTER_TIMEOUT);
 
 	if (usepipein)
 	{
 		/* Select appropriate pipe to write to */
-		apr_file_t *pipe = (usecheck ? proc.err : proc.in);
+		apr_file_t *pipe = (usecheck ? proc->err : proc->in);
 
 		/* Send the user */
 		apr_file_write_full(pipe, r->user, strlen(r->user), NULL);
@@ -544,7 +547,7 @@ static int exec_external(const char *extpath, const char *extmethod,
 	}
 
 	/* Wait for the child process to terminate, and get status */
-	rc = apr_proc_wait(&proc, &status, &why, APR_WAIT);
+	rc = apr_proc_wait(proc, &status, &why, APR_WAIT);
 
 	/* Restore sigchild to whatever it was before we reset it */
 #ifndef _WINDOWS

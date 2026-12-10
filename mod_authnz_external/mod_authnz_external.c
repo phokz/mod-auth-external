@@ -510,7 +510,7 @@ static int exec_external(const char *extpath, const char *extmethod,
 	/* Start the child process.  proc comes from the request pool, not the
 	 * stack, because apr_pool_note_subprocess() below keeps a pointer to it
 	 * that the pool cleanup still uses after this function has returned. */
-	proc = apr_pcalloc(p, sizeof(*proc));
+	proc = apr_pcalloc(p, sizeof(apr_proc_t));
 	rc = apr_proc_create(proc, child_arg[0],
 		(const char * const *)child_arg,
 		(const char * const *)child_env->elts, procattr, p);

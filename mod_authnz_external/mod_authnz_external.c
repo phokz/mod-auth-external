@@ -81,6 +81,9 @@ typedef struct
 	char *context;					/* Context string from AuthExternalContext */
 	int  groupsatonce;				/* Check all groups in one call? */
 	int  providecache;				/* Provide auth data to mod_authn_socache? */
+	int  authn_user_not_found_code;			/* External code to use for
+              user not found in this authn module and pass authority on to the next module
+              (if no subsequent module finds a user then the final result will be HTTP 401) */
 	int  authncheck;				/* Check for previous authentication? */
 
 } authnz_external_dir_config_rec;
@@ -116,11 +119,12 @@ static void *create_authnz_external_dir_config(apr_pool_t *p, char *d)
 		apr_palloc(p, sizeof(authnz_external_dir_config_rec));
 
 	dir->auth_name = apr_array_make(p, 2, sizeof(const char *)); /* no default */
-	dir->group_name = NULL;		/* no default */
-	dir->context = NULL;		/* no default */
-	dir->groupsatonce = 1;		/* default to on */
-	dir->providecache = 0;		/* default to off */
-	dir->authncheck = 1;		/* default to on */
+	dir->group_name = NULL;		        /* no default */
+	dir->context = NULL;		        /* no default */
+	dir->groupsatonce = 1;		        /* default to on */
+	dir->providecache = 0;		        /* default to off */
+	dir->authn_user_not_found_code = 0;	/* default to 0 to ignore */
+	dir->authncheck = 1;		        /* default to on */
 	return dir;
 }
 
@@ -320,6 +324,15 @@ static const command_rec authnz_external_cmds[] =
 	(void *)APR_OFFSETOF(authnz_external_dir_config_rec, groupsatonce),
 	OR_AUTHCFG,
 	"Old version of 'GroupExternalManyAtOnce'"),
+
+	AP_INIT_TAKE1("AuthNUserNotFoundCode",
+	ap_set_int_slot,
+	(void *)APR_OFFSETOF(authnz_external_dir_config_rec, authn_user_not_found_code),
+	OR_AUTHCFG,
+	"Set to a return code that the authenticator uses to indicate that the "
+		"user is not found in this module, and to pass authority on "
+		"to the next module (if no subsequent module finds a user then "
+		"the final respond will be HTTP 401). Set to 0 to disable."),
 
 	AP_INIT_FLAG("GroupExternalAuthNCheck",
 	ap_set_flag_slot,
@@ -767,7 +780,7 @@ void mock_turtle_cache(request_rec *r, const char *plainpw)
 
 /* Password checker for basic authentication - given a login/password,
  * check if it is valid.  Returns one of AUTH_DENIED, AUTH_GRANTED,
- * or AUTH_GENERAL_ERROR. */
+ * AUTH_USER_NOT_FOUND, or AUTH_GENERAL_ERROR. */
 
 static authn_status authn_external_check_password(request_rec *r,
 	const char *user, const char *password)
@@ -789,6 +802,8 @@ static authn_status authn_external_check_password(request_rec *r,
 			"No AuthExternal name has been set");
 		return AUTH_GENERAL_ERROR;
 	}
+
+	int all_not_found = 1;
 
 	for (i = 0; i < dir->auth_name->nelts; i++)
 	{
@@ -816,12 +831,31 @@ static authn_status authn_external_check_password(request_rec *r,
 			return AUTH_GRANTED;
 		}
 
+		/* Determine what the return code indicates:
+		 *   - non-existent user in this authenticator (configured code)
+		 *     and gracefully pass authority on to the next external authenticator
+		 *   - incorrect password or other failure (any other code)
+		 * Note that a configuration of 0 will effectively disable this feature
+		 * because it will succeed in the previous step (authentication success) */
+		if (code != dir->authn_user_not_found_code)
+		{
+			all_not_found = 0;
+		}
+
 		/* Log a failed authentication */
 		errno = 0;
 		ap_log_rerror(APLOG_MARK, APLOG_ERR, 0, r,
 			"AuthExtern %s [%s]: Failed (%d) for user %s",
 			extname, extpath, code, r->user);
 	}
+
+	/* If all external authenticators return with non-existent user,
+	 * we return AUTH_USER_NOT_FOUND so that we can gracefully
+	 * pass authority to the next Apache AuthBasicProvider */
+	if (all_not_found) {
+		return AUTH_USER_NOT_FOUND;
+	}
+
 	/* If no authenticators succeed, refuse authentication */
 	return AUTH_DENIED;
 }

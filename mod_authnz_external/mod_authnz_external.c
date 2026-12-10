@@ -686,6 +686,9 @@ static authz_status externalgroup_check_authorization(request_rec *r,
 		"User not in Required group. Last result code: %i",
 		r->user, r->uri, code);
 
+        // Revisit whether there was an authenticated user so that we can flag Apache appropriately
+        if (r->user == "") return AUTHZ_DENIED_NO_USER;
+
 	return AUTHZ_DENIED;
 }
 
